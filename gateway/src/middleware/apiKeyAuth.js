@@ -1,16 +1,40 @@
 
-require("dotenv").config();
+const prisma = require("../config/prisma");
 
-function apiKeyAuth(req, res, next) {
-  const apiKey = req.headers["x-api-key"];
+async function apiKeyAuth(req, res, next) {
+  try {
+    const apiKey = req.headers["x-api-key"];
 
-  if (!apiKey || apiKey !== process.env.API_KEY) {
-    return res.status(401).json({
-      message: "Invalid or missing API Key"
+    if (!apiKey) {
+      const error = new Error("API Key missing");
+      error.statusCode = 401;
+      return next(error);
+    }
+
+    const keyRecord = await prisma.apiKey.findUnique({
+      where: {
+        key: apiKey.trim()
+      }
     });
-  }
 
-  next();
+    if (
+      !keyRecord ||
+      !keyRecord.isActive ||
+      (keyRecord.expiresAt && keyRecord.expiresAt <= new Date())
+    ) {
+      const error = new Error(
+        "Invalid, inactive, or expired API Key"
+      );
+
+      error.statusCode = 401;
+      return next(error);
+    }
+
+    next();
+
+  } catch (error) {
+    next(error);
+  }
 }
 
 module.exports = apiKeyAuth;
