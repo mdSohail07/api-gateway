@@ -3,20 +3,22 @@ const rateLimit = require("express-rate-limit");
 const { RedisStore } = require("rate-limit-redis");
 const redisClient = require("../config/redis");
 
-const rateLimiter = rateLimit({
-  windowMs: 60 * 1000,
-  limit: 5,
+function createRateLimiter() {
+  return rateLimit({
+    windowMs: 60 * 1000,
+    limit: 5,
 
-  store: new RedisStore({
-    sendCommand: (...args) => redisClient.sendCommand(args),
-  }),
+    store: new RedisStore({
+      sendCommand: (...args) => redisClient.sendCommand(args),
+    }),
 
-  message: {
-    message: "Too many requests. Try again later."
-  },
+    message: {
+      message: "Too many requests. Try again later."
+    },
 
-  standardHeaders: "draft-8",
-  legacyHeaders: false
-});
+    standardHeaders: "draft-8",
+    legacyHeaders: false
+  });
+}
 
-module.exports = rateLimiter;
+module.exports = createRateLimiter;

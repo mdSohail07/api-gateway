@@ -12,4 +12,18 @@ model ApiKey {
   isActive  Boolean  @default(true)
   createdAt DateTime @default(now())
   expiresAt DateTime?
+
+  usageLogs UsageLog[]
+}
+
+model UsageLog {
+  id             Int      @id @default(autoincrement())
+  apiKeyId       Int
+  method         String
+  endpoint       String
+  statusCode     Int
+  responseTimeMs Int
+  createdAt      DateTime @default(now())
+
+  apiKey ApiKey @relation(fields: [apiKeyId], references: [id])
 }

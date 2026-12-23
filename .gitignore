@@ -1,2 +1,6 @@
 **/node_modules/
 **/.env
+user-service/.agents/
+user-service/.claude/
+user-service/.cursor/
+user-service/.devin/

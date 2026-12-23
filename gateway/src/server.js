@@ -1,8 +1,8 @@
 
 require("dotenv").config();
-const morgan = require("morgan");
-const express = require("express");
 
+const express = require("express");
+const morgan = require("morgan");
 
 const {
   createProxyMiddleware,
@@ -10,183 +10,179 @@ const {
   fixRequestBody
 } = require("http-proxy-middleware");
 
-const rateLimiter = require("./middleware/rateLimiter");
+const createRateLimiter = require("./middleware/rateLimiter");
 const apiKeyAuth = require("./middleware/apiKeyAuth");
-
-const validateProductUpdate = require("./middleware/productValidation");
+const analytics = require("./middleware/analytics");
+const getNextServer = require("./middleware/loadBalancer");
 
 const {
   cacheMiddleware,
   invalidateCache
 } = require("./middleware/cacheMiddleware");
 
-const redisClient = require("./config/redis");
-
+const validateProductUpdate = require("./middleware/productValidation");
 const errorHandler = require("./middleware/errorHandler");
 
+const redisClient = require("./config/redis");
+const analyticsRoutes = require("./routes/analyticsRoutes");
+
 const app = express();
-app.use(morgan("dev"));
 const PORT = process.env.PORT || 3000;
 
-
-// JSON BODY PARSER
+// Global Middleware
 app.use(express.json());
-// TEST ERROR ROUTE
-app.get("/test-error", (req, res, next) => {
-  const error = new Error("Something went wrong!");
+app.use(morgan("dev"));
 
-  error.statusCode = 500;
-
-  next(error);
+// Gateway Health Check
+app.get("/health", (req, res) => {
+  res.status(200).json({
+    status: "OK",
+    service: "API Gateway"
+  });
 });
 
-// ==================================
-// USER SERVICE PROXY
-// ==================================
+// ADMIN ANALYTICS
+app.use("/admin", analyticsRoutes);
 
-app.use(
-  "/api/users",
-  rateLimiter,
-  apiKeyAuth,
-
-  createProxyMiddleware({
-    target: "http://localhost:3001",
-    changeOrigin: true,
-
-    pathRewrite: (path) =>
-      path === "/" ? "/users" : `/users${path}`,
-
-    on: {
-      error: (err, req, res) => {
-        console.error("User Service Error:", err.message);
-
-        if (!res.headersSent) {
-          res.writeHead(503, {
-            "Content-Type": "application/json"
-          });
-
-          res.end(JSON.stringify({
-            message: "User Service Unavailable"
-          }));
-        }
-      }
-    }
-  })
-);
-
-
-// ==================================
-// PRODUCT SERVICE PROXY
-// ==================================
-
-app.use(
-  "/api/products",
-
-  rateLimiter,
-  apiKeyAuth,
-
-  // ZOD REQUEST VALIDATION
-  (req, res, next) => {
-    if (req.method === "PUT") {
-      return validateProductUpdate(req, res, next);
-    }
-
-    next();
-  },
-
-  // REDIS CACHE
-  cacheMiddleware,
-
-  createProxyMiddleware({
-    target: "http://localhost:3002",
-    changeOrigin: true,
-    selfHandleResponse: true,
-
-    pathRewrite: (path) =>
-      path === "/" ? "/products" : `/products${path}`,
-
-    on: {
-
-      // FORWARD JSON BODY
-      proxyReq: (proxyReq, req, res) => {
-        fixRequestBody(proxyReq, req, res);
-      },
-
-      // RESPONSE INTERCEPTOR
-      proxyRes: responseInterceptor(
-        async (responseBuffer, proxyRes, req, res) => {
-          const responseBody = responseBuffer.toString("utf8");
-
-          // STORE GET RESPONSE IN REDIS
-          if (
-            req.method === "GET" &&
-            proxyRes.statusCode === 200 &&
-            req.cacheKey
-          ) {
-            await redisClient.setEx(
-              req.cacheKey,
-              60,
-              responseBody
-            );
-
-            console.log("CACHE STORED:", req.cacheKey);
-          }
-
-          // CACHE INVALIDATION
-          if (
-            ["PUT", "DELETE"].includes(req.method) &&
-            proxyRes.statusCode >= 200 &&
-            proxyRes.statusCode < 300
-          ) {
-            const productId = req.url.split("/").pop();
-
-            await invalidateCache("cache:/api/products");
-
-            await invalidateCache(
-              `cache:/api/products/${productId}`
-            );
-
-            console.log("PRODUCT CACHE INVALIDATED");
-          }
-
-          return responseBody;
-        }
-      ),
-
-      // PROXY ERROR HANDLING
-      error: (err, req, res) => {
-        console.error("Product Service Error:", err.message);
-
-        if (!res.headersSent) {
-          res.writeHead(503, {
-            "Content-Type": "application/json"
-          });
-
-          res.end(JSON.stringify({
-            message: "Product Service Unavailable"
-          }));
-        }
-      }
-    }
-  })
-);
-
-
-
-// CENTRALIZED ERROR HANDLER
+// Centralized Error Handler
 app.use(errorHandler);
-// ==================================
-// START SERVER
-// ==================================
 
+// Start Gateway
 async function startServer() {
   try {
+    // Connect Redis first
     if (!redisClient.isOpen) {
       await redisClient.connect();
     }
 
     console.log("Redis Connected!");
 
+    // Initialize rate limiter after Redis connection
+    const rateLimiter = createRateLimiter();
+
+    // USER SERVICE - LOAD BALANCED API V1
+    app.use(
+      "/api/v1/users",
+      rateLimiter,
+      apiKeyAuth,
+      analytics,
+      createProxyMiddleware({
+        router: getNextServer,
+        changeOrigin: true,
+
+        pathRewrite: {
+          "^/": "/users/"
+        },
+
+        on: {
+          error: (err, req, res) => {
+            console.error("User Service Error:", err.message);
+
+            if (!res.headersSent) {
+              res.writeHead(503, {
+                "Content-Type": "application/json"
+              });
+
+              res.end(JSON.stringify({
+                message: "User Service Unavailable"
+              }));
+            }
+          }
+        }
+      })
+    );
+
+    // PRODUCT SERVICE - API V1
+    app.use(
+      "/api/v1/products",
+      rateLimiter,
+      apiKeyAuth,
+      analytics,
+
+      // Product Validation
+      (req, res, next) => {
+        if (req.method === "PUT") {
+          return validateProductUpdate(req, res, next);
+        }
+
+        next();
+      },
+
+      // Redis Cache
+      cacheMiddleware,
+
+      createProxyMiddleware({
+        target: "http://localhost:3002",
+        changeOrigin: true,
+        selfHandleResponse: true,
+
+        pathRewrite: {
+          "^/": "/products/"
+        },
+
+        on: {
+          proxyReq: (proxyReq, req, res) => {
+            fixRequestBody(proxyReq, req, res);
+          },
+
+          proxyRes: responseInterceptor(
+            async (responseBuffer, proxyRes, req, res) => {
+              const responseBody = responseBuffer.toString("utf8");
+
+              // Store GET response in Redis
+              if (
+                req.method === "GET" &&
+                proxyRes.statusCode === 200 &&
+                req.cacheKey
+              ) {
+                await redisClient.setEx(
+                  req.cacheKey,
+                  60,
+                  responseBody
+                );
+
+                console.log("CACHE STORED:", req.cacheKey);
+              }
+
+              // Invalidate cache after PUT or DELETE
+              if (
+                ["PUT", "DELETE"].includes(req.method) &&
+                proxyRes.statusCode >= 200 &&
+                proxyRes.statusCode < 300
+              ) {
+                const productId = req.url.split("/").pop();
+
+                await invalidateCache("cache:/api/v1/products");
+
+                await invalidateCache(
+                  `cache:/api/v1/products/${productId}`
+                );
+
+                console.log("PRODUCT CACHE INVALIDATED");
+              }
+
+              return responseBody;
+            }
+          ),
+
+          error: (err, req, res) => {
+            console.error("Product Service Error:", err.message);
+
+            if (!res.headersSent) {
+              res.writeHead(503, {
+                "Content-Type": "application/json"
+              });
+
+              res.end(JSON.stringify({
+                message: "Product Service Unavailable"
+              }));
+            }
+          }
+        }
+      })
+    );
+
+    // Start Gateway
     app.listen(PORT, () => {
       console.log(`API Gateway running on port ${PORT}`);
     });

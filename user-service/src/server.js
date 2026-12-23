@@ -1,33 +1,52 @@
+
 const express = require("express");
 const app = express();
-app.use(express.json())
 
+app.use(express.json());
+
+// In-memory Users
 const users = [
-    {
-        id:1, name:"sohail"
-    },
-    {
-        id:2, name:"rahul"
-    }
+  {
+    id: 1,
+    name: "sohail"
+  },
+  {
+    id: 2,
+    name: "rahul"
+  }
 ];
 
-app.get("/users", (req, res) => {
-    res.json(users)
+// Health Check
+app.get("/health", (req, res) => {
+  res.status(200).json({
+    status: "OK",
+    service: "User Service"
+  });
 });
 
-app.get("/users/:id", (req , res)  => {
-   const user  = users.find(
+// Get All Users
+app.get("/users", (req, res) => {
+  res.json(users);
+});
+
+// Get User By ID
+app.get("/users/:id", (req, res) => {
+  const user = users.find(
     (u) => u.id === Number(req.params.id)
-   );
+  );
 
-   if(!user) {
+  if (!user) {
     return res.status(404).json({
-        message:"user not found"
-    })
-   }
-   res.json(user)
-})
+      message: "User not found"
+    });
+  }
 
-app.listen(3001, () =>{
-    console.log("User service running on port 3001")
+  res.json(user);
+});
+
+// Start Server
+const PORT = process.env.PORT || 3001;
+
+app.listen(PORT, () => {
+  console.log(`User service running on port ${PORT}`);
 });
