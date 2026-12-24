@@ -1,3 +1,4 @@
+
 const prisma = require("../config/prisma");
 
 function analytics(req, res, next) {
@@ -7,24 +8,12 @@ function analytics(req, res, next) {
     try {
       const responseTimeMs = Date.now() - startTime;
 
-      const apiKey = req.headers["x-api-key"];
-
-      if (!apiKey) return;
-
-      const keyRecord = await prisma.apiKey.findUnique({
-        where: {
-          key: apiKey.trim()
-        },
-        select: {
-          id: true
-        }
-      });
-
-      if (!keyRecord) return;
+      // API Key is already verified by apiKeyAuth middleware
+      if (!req.apiKeyId) return;
 
       await prisma.usageLog.create({
         data: {
-          apiKeyId: keyRecord.id,
+          apiKeyId: req.apiKeyId,
           method: req.method,
           endpoint: req.originalUrl,
           statusCode: res.statusCode,
