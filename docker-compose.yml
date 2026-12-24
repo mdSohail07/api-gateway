@@ -1,0 +1,43 @@
+
+services:
+  redis:
+    image: redis:alpine
+    container_name: gateway-redis
+    ports:
+      - "6379:6379"
+
+  gateway:
+    build: ./gateway
+    container_name: api-gateway
+    env_file:
+      - ./gateway/.env.docker
+    ports:
+      - "3000:3000"
+    depends_on:
+      - redis
+
+  user-service:
+    build: ./user-service
+    container_name: user-service
+    env_file:
+      - ./user-service/.env.docker
+    ports:
+      - "3001:3001"
+
+  user-service-2:
+    build: ./user-service
+    container_name: user-service-2
+    env_file:
+      - ./user-service/.env.docker
+    environment:
+      PORT: 3003
+    ports:
+      - "3003:3003"
+
+  product-service:
+    build: ./product-service
+    container_name: product-service
+    env_file:
+      - ./product-service/.env.docker
+    ports:
+      - "3002:3002"

@@ -1,16 +1,15 @@
-
 const axios = require("axios");
 
-const servers = [
-  "http://localhost:3001",
-  "http://localhost:3003"
-];
+const servers = (
+  process.env.USER_SERVICE_URLS ||
+  "http://localhost:3001,http://localhost:3003"
+).split(",");
 
 let currentIndex = 0;
 
 async function getNextServer() {
   for (let i = 0; i < servers.length; i++) {
-    const server = servers[currentIndex];
+    const server = servers[currentIndex].trim();
 
     currentIndex = (currentIndex + 1) % servers.length;
 
@@ -20,7 +19,6 @@ async function getNextServer() {
       console.log("Healthy Server Selected:", server);
 
       return server;
-
     } catch (error) {
       console.log("Unhealthy Server Skipped:", server);
     }

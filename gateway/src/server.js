@@ -41,23 +41,18 @@ app.get("/health", (req, res) => {
   });
 });
 
-// ADMIN ANALYTICS
+// Admin Analytics
 app.use("/admin", analyticsRoutes);
-
-// Centralized Error Handler
-app.use(errorHandler);
 
 // Start Gateway
 async function startServer() {
   try {
-    // Connect Redis first
     if (!redisClient.isOpen) {
       await redisClient.connect();
     }
 
     console.log("Redis Connected!");
 
-    // Initialize rate limiter after Redis connection
     const rateLimiter = createRateLimiter();
 
     // USER SERVICE - LOAD BALANCED API V1
@@ -75,6 +70,10 @@ async function startServer() {
         },
 
         on: {
+          proxyReq: (proxyReq, req, res) => {
+            fixRequestBody(proxyReq, req, res);
+          },
+
           error: (err, req, res) => {
             console.error("User Service Error:", err.message);
 
@@ -99,7 +98,6 @@ async function startServer() {
       apiKeyAuth,
       analytics,
 
-      // Product Validation
       (req, res, next) => {
         if (req.method === "PUT") {
           return validateProductUpdate(req, res, next);
@@ -108,11 +106,13 @@ async function startServer() {
         next();
       },
 
-      // Redis Cache
       cacheMiddleware,
 
       createProxyMiddleware({
-        target: "http://localhost:3002",
+        target:
+          process.env.PRODUCT_SERVICE_URL ||
+          "http://product-service:3002",
+
         changeOrigin: true,
         selfHandleResponse: true,
 
@@ -152,7 +152,9 @@ async function startServer() {
               ) {
                 const productId = req.url.split("/").pop();
 
-                await invalidateCache("cache:/api/v1/products");
+                await invalidateCache(
+                  "cache:/api/v1/products"
+                );
 
                 await invalidateCache(
                   `cache:/api/v1/products/${productId}`
@@ -181,6 +183,9 @@ async function startServer() {
         }
       })
     );
+
+    // Centralized Error Handler
+    app.use(errorHandler);
 
     // Start Gateway
     app.listen(PORT, () => {
