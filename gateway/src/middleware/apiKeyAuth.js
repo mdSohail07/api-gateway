@@ -1,5 +1,6 @@
 
 const prisma = require("../config/prisma");
+const hashApiKey = require("../utils/apiKey");
 
 async function apiKeyAuth(req, res, next) {
   try {
@@ -11,9 +12,11 @@ async function apiKeyAuth(req, res, next) {
       return next(error);
     }
 
+    const keyHash = hashApiKey(apiKey);
+
     const keyRecord = await prisma.apiKey.findUnique({
       where: {
-        key: apiKey.trim()
+        key: keyHash
       }
     });
 
@@ -29,6 +32,8 @@ async function apiKeyAuth(req, res, next) {
       error.statusCode = 401;
       return next(error);
     }
+
+    req.apiKeyId = keyRecord.id;
 
     next();
 

@@ -144,21 +144,25 @@ async function startServer() {
                 console.log("CACHE STORED:", req.cacheKey);
               }
 
-              // Invalidate cache after PUT or DELETE
+              // Invalidate cache after POST, PUT or DELETE
               if (
-                ["PUT", "DELETE"].includes(req.method) &&
+                ["POST", "PUT", "DELETE"].includes(req.method) &&
                 proxyRes.statusCode >= 200 &&
                 proxyRes.statusCode < 300
               ) {
-                const productId = req.url.split("/").pop();
-
+                // Invalidate product collection cache
                 await invalidateCache(
                   "cache:/api/v1/products"
                 );
 
-                await invalidateCache(
-                  `cache:/api/v1/products/${productId}`
-                );
+                // Invalidate individual product cache
+                if (["PUT", "DELETE"].includes(req.method)) {
+                  const productId = req.url.split("/").pop();
+
+                  await invalidateCache(
+                    `cache:/api/v1/products/${productId}`
+                  );
+                }
 
                 console.log("PRODUCT CACHE INVALIDATED");
               }
